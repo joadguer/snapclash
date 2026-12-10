@@ -14,13 +14,17 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   try {
     const { image, hint } = await req.json()
-    const key = Deno.env.get('OPENAI_API_KEY')
-    if (!key) return new Response(JSON.stringify({ error: 'no-ai' }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
-    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    // Prefer GitHub Models (free with a GitHub token), else OpenAI
+    const gh = Deno.env.get('GITHUB_TOKEN')
+    const oa = Deno.env.get('OPENAI_API_KEY')
+    if (!gh && !oa) return new Response(JSON.stringify({ error: 'no-ai' }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
+    const endpoint = gh ? 'https://models.github.ai/inference/chat/completions' : 'https://api.openai.com/v1/chat/completions'
+    const model = Deno.env.get('AI_MODEL') ?? (gh ? 'openai/gpt-4o-mini' : 'gpt-4o-mini')
+    const r = await fetch(endpoint, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${gh ?? oa}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: Deno.env.get('OPENAI_MODEL') ?? 'gpt-4o-mini',
+        model,
         response_format: { type: 'json_object' },
         messages: [{ role: 'user', content: [
           { type: 'text', text: PROMPT + (hint ? `\nPista del jugador: ${String(hint).slice(0, 60)}` : '') },
@@ -29,7 +33,7 @@ Deno.serve(async (req) => {
       }),
     })
     const j = await r.json()
-    const card = JSON.parse(j.choices?.[0]?.message?.content ?? '{}')
+    const card = JSON.parse((j.choices?.[0]?.message?.content ?? '{}').replace(/```(json)?/g, ''))
     return new Response(JSON.stringify(card), { headers: { ...cors, 'Content-Type': 'application/json' } })
   } catch (e) {
     return new Response(JSON.stringify({ error: String(e) }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
