@@ -1,4 +1,5 @@
 // Turns a photo of any object (or person) into an original battle card using a vision model.
+import { createClient } from 'npm:@supabase/supabase-js@2'
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -10,9 +11,28 @@ Responde SOLO JSON con: name, element (uno de: Fuego, Agua, Planta, Rayo, Tierra
 ability_type (uno de: burn, shield, heal, double, pierce, drain, stun), ability_name (máx 24 caracteres, español), flavor (frase corta y graciosa, máx 110 caracteres).
 Haz que las estadísticas tengan sentido con el objeto (algo pesado = más defensa, algo filoso = más ataque).`
 
+// Spending caps (override with secrets). Over the cap the app falls back to the free local generator.
+const LIMIT_USER_DAY = Number(Deno.env.get('AI_LIMIT_USER_DAY') ?? 15)
+const LIMIT_GLOBAL_DAY = Number(Deno.env.get('AI_LIMIT_GLOBAL_DAY') ?? 300)
+const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { ...cors, 'Content-Type': 'application/json' } })
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   try {
+    // Only signed-in players can spend AI calls
+    const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '')
+    const { data: { user } } = await admin.auth.getUser(token)
+    if (!user) return json({ error: 'login-required' })
+    const since = new Date(Date.now() - 86_400_000).toISOString()
+    const [{ count: mine }, { count: all }] = await Promise.all([
+      admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', since),
+      admin.from('ai_usage').select('id', { count: 'exact', head: true }).gte('created_at', since),
+    ])
+    if ((mine ?? 0) >= LIMIT_USER_DAY) return json({ error: 'user-limit' })
+    if ((all ?? 0) >= LIMIT_GLOBAL_DAY) return json({ error: 'global-limit' })
+    await admin.from('ai_usage').insert({ user_id: user.id })
+
     const { image, hint } = await req.json()
     // Any OpenAI-compatible provider; first one with a key wins. AI_MODEL overrides the default model.
     const providers = [
