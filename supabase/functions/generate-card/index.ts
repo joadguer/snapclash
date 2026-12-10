@@ -32,7 +32,10 @@ Deno.serve(async (req) => {
         ] }],
       }),
     })
-    const j = await r.json()
+    const raw = await r.text()
+    let j: any
+    try { j = JSON.parse(raw) } catch { throw new Error(`AI ${r.status} ${endpoint}: ${raw.slice(0, 200)}`) }
+    if (!r.ok) throw new Error(`AI ${r.status}: ${raw.slice(0, 300)}`)
     const card = JSON.parse((j.choices?.[0]?.message?.content ?? '{}').replace(/```(json)?/g, ''))
     return new Response(JSON.stringify(card), { headers: { ...cors, 'Content-Type': 'application/json' } })
   } catch (e) {
