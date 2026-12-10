@@ -5,12 +5,23 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
 
 // Resize an image file to a max 512px JPEG data URL + average color
 export async function prepImage(file: Blob): Promise<{ dataUrl: string; blob: Blob; avg: [number, number, number] }> {
-  const bmp = await createImageBitmap(file)
-  const scale = Math.min(1, 512 / Math.max(bmp.width, bmp.height))
-  const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale)
+  // <img> decoding is the most compatible path (large phone photos, HEIC on iOS, EXIF rotation)
+  const src: CanvasImageSource & { width: number; height: number } = await new Promise((res, rej) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => { URL.revokeObjectURL(url); res(img) }
+    img.onerror = async () => {
+      URL.revokeObjectURL(url)
+      try { res(await createImageBitmap(file)) } catch { rej(new Error('No se pudo leer la imagen. Prueba con otra foto (JPG/PNG).')) }
+    }
+    img.src = url
+  })
+  const iw = (src as HTMLImageElement).naturalWidth || src.width, ih = (src as HTMLImageElement).naturalHeight || src.height
+  const scale = Math.min(1, 512 / Math.max(iw, ih))
+  const w = Math.round(iw * scale), h = Math.round(ih * scale)
   const c = document.createElement('canvas'); c.width = w; c.height = h
   const ctx = c.getContext('2d')!
-  ctx.drawImage(bmp, 0, 0, w, h)
+  ctx.drawImage(src, 0, 0, w, h)
   const d = ctx.getImageData(0, 0, w, h).data
   let R = 0, G = 0, B = 0, n = 0
   for (let i = 0; i < d.length; i += 40) { R += d[i]; G += d[i + 1]; B += d[i + 2]; n++ }
