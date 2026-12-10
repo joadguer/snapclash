@@ -4,6 +4,7 @@ import { type Card, type BattleResult, simulateBattle, enemyDeck } from '../lib/
 import { CardView } from './CardView'
 import { Snap } from './Snap'
 import { Arena } from './Arena'
+import { sfx } from '../lib/sfx'
 
 interface Battle {
   id: string; code: string; host: string; guest: string | null; host_name: string; guest_name: string | null
@@ -16,13 +17,13 @@ const strip = (c: Card): Card => ({ ...c, owner: undefined })
 export function DeckPicker({ cards, selected, setSelected, max = 5 }: {
   cards: Card[]; selected: string[]; setSelected: (s: string[]) => void; max?: number
 }) {
-  const toggle = (id: string) =>
-    setSelected(selected.includes(id) ? selected.filter(x => x !== id) : selected.length < max ? [...selected, id] : selected)
+  const toggle = (id: string) => (sfx.select(),
+    setSelected(selected.includes(id) ? selected.filter(x => x !== id) : selected.length < max ? [...selected, id] : selected))
   return (
     <>
       <div className="picker-bar">
         <span>{selected.length}/{max} cartas</span>
-        <button className="btn btn-sm" onClick={() => setSelected([...cards].sort(() => Math.random() - 0.5).slice(0, max).map(c => c.id))}>🎲 Aleatorio</button>
+        <button className="btn btn-sm" onClick={() => { sfx.ability(); setSelected([...cards].sort(() => Math.random() - 0.5).slice(0, max).map(c => c.id)) }}>🎲 Aleatorio</button>
         <button className="btn btn-sm btn-ghost" onClick={() => setSelected([])}>Limpiar</button>
       </div>
       {cards.length === 0 && <p className="muted">Aún no tienes cartas. ¡Toma fotos para crearlas!</p>}
@@ -46,7 +47,7 @@ export function BattleRoom({ battleId, userId, cards, onCard, onExit }: {
     supabase.from('battles').select('*').eq('id', battleId).single().then(({ data }) => data && setB(data as Battle))
     const ch = supabase.channel(`battle-${battleId}`)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'battles', filter: `id=eq.${battleId}` },
-        p => setB(p.new as Battle))
+        p => { const nb = p.new as Battle; setB(old => { if (old?.status === 'waiting' && nb.status === 'prep') sfx.join(); return nb }) })
       .subscribe()
     const t = setInterval(() => setNow(Date.now()), 250)
     return () => { supabase.removeChannel(ch); clearInterval(t) }
@@ -60,10 +61,14 @@ export function BattleRoom({ battleId, userId, cards, onCard, onExit }: {
   async function lockIn() {
     if (!b || submitted.current) return
     submitted.current = true
+    sfx.round()
     let deck = cards.filter(c => selected.includes(c.id))
     if (deck.length === 0) deck = cards.length ? [...cards].sort(() => Math.random() - 0.5).slice(0, 5) : enemyDeck(userId + b.id, 3)
     await supabase.from('battles').update({ [myCol]: deck.map(strip) }).eq('id', b.id)
   }
+
+  // countdown ticks in the last 10s
+  useEffect(() => { if (b?.status === 'prep' && !mine && left > 0 && left <= 10) sfx.tick() }, [left])
 
   // auto lock-in when time runs out
   useEffect(() => { if (b?.status === 'prep' && left === 0 && !mine) lockIn() }, [left, b?.status])
@@ -79,7 +84,7 @@ export function BattleRoom({ battleId, userId, cards, onCard, onExit }: {
   if (!b) return <div className="center"><div className="spinner" /></div>
 
   if (b.result) return (
-    <Arena result={b.result} nameA={b.host_name} nameB={b.guest_name || 'Rival'} meIsA={isHost} onExit={onExit} />
+    <Arena result={b.result} nameA={b.host_name} nameB={b.guest_name || 'Rival'} meIsA={isHost} onExit={onExit} roomId={b.id} />
   )
 
   const link = `${location.origin}/?join=${b.code}`

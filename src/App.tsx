@@ -94,7 +94,7 @@ export default function App() {
   function fightCpu() {
     let deck = cards.filter(c => cpuSel.includes(c.id))
     if (!deck.length) deck = [...cards].sort(() => Math.random() - 0.5).slice(0, 5)
-    if (!deck.length) return setMsg('Primero crea al menos una carta con una foto')
+    if (!deck.length) deck = enemyDeck('starter-' + uid, 5).map(c => ({ ...c, is_enemy: false }))
     const seed = crypto.randomUUID()
     setCpuResult(simulateBattle(deck, enemyDeck(seed, deck.length), seed))
   }
@@ -169,7 +169,7 @@ export default function App() {
         )}
 
         {view === 'cpu' && (cpuResult
-          ? <Arena result={cpuResult} nameA={name} nameB="Objetos Rebeldes" meIsA onExit={home} />
+          ? <Arena result={cpuResult} nameA={name} nameB="Objetos Rebeldes" meIsA cpu onExit={home} />
           : (
             <div className="panel">
               <h2>👾 Vs Objetos Rebeldes</h2>
