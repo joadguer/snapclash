@@ -14,18 +14,23 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
   try {
     const { image, hint } = await req.json()
-    // Prefer GitHub Models (free with a GitHub token), else OpenAI
-    const gh = Deno.env.get('GITHUB_TOKEN')
-    const oa = Deno.env.get('OPENAI_API_KEY')
-    if (!gh && !oa) return new Response(JSON.stringify({ error: 'no-ai' }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
-    const endpoint = gh ? 'https://models.github.ai/inference/chat/completions' : 'https://api.openai.com/v1/chat/completions'
-    const model = Deno.env.get('AI_MODEL') ?? (gh ? 'openai/gpt-4o-mini' : 'gpt-4o-mini')
+    // Any OpenAI-compatible provider; first one with a key wins. AI_MODEL overrides the default model.
+    const providers = [
+      { key: 'GEMINI_API_KEY', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-flash-latest' },
+      { key: 'GROQ_API_KEY', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'meta-llama/llama-4-scout-17b-16e-instruct' },
+      { key: 'OPENROUTER_API_KEY', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free' },
+      { key: 'OPENAI_API_KEY', url: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
+      { key: 'GITHUB_TOKEN', url: 'https://models.github.ai/inference/chat/completions', model: 'openai/gpt-4o-mini' },
+    ]
+    const p = providers.find(x => Deno.env.get(x.key))
+    if (!p) return new Response(JSON.stringify({ error: 'no-ai' }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
+    const endpoint = p.url
     const r = await fetch(endpoint, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${gh ?? oa}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${Deno.env.get(p.key)}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model,
-        response_format: { type: 'json_object' },
+        model: Deno.env.get('AI_MODEL') ?? p.model,
+        ...(p.key === 'OPENROUTER_API_KEY' ? {} : { response_format: { type: 'json_object' } }),
         messages: [{ role: 'user', content: [
           { type: 'text', text: PROMPT + (hint ? `\nPista del jugador: ${String(hint).slice(0, 60)}` : '') },
           { type: 'image_url', image_url: { url: image, detail: 'low' } },
@@ -36,7 +41,8 @@ Deno.serve(async (req) => {
     let j: any
     try { j = JSON.parse(raw) } catch { throw new Error(`AI ${r.status} ${endpoint}: ${raw.slice(0, 200)}`) }
     if (!r.ok) throw new Error(`AI ${r.status}: ${raw.slice(0, 300)}`)
-    const card = JSON.parse((j.choices?.[0]?.message?.content ?? '{}').replace(/```(json)?/g, ''))
+    const txt: string = j.choices?.[0]?.message?.content ?? '{}'
+    const card = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
     return new Response(JSON.stringify(card), { headers: { ...cors, 'Content-Type': 'application/json' } })
   } catch (e) {
     return new Response(JSON.stringify({ error: String(e) }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } })
